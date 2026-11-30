@@ -9,17 +9,18 @@ import * as times from './views/times.js';
 import * as placar from './views/placar.js';
 import * as ranking from './views/ranking.js';
 import * as perfil from './views/perfil.js';
+import * as caixa from './views/caixa.js';
 import { sincronizar, totalPendente, depoisDeEnviar } from './placar-store.js';
 
 depoisDeEnviar(ranking.invalidar);
 
-const TELAS = { lista, times, placar, ranking, perfil };
+const TELAS = { lista, times, placar, ranking, caixa, perfil };
 const tela = document.getElementById('tela');
 const dlg = document.getElementById('dlgPin');
 const faixaOffline = document.getElementById('offline');
 let telaAtual = null;
 
-const SO_ADMIN = new Set(['lista']);   // telas que só o organizador vê
+const SO_ADMIN = new Set(['lista', 'caixa']);   // telas que só o organizador vê
 
 function rota(){
   const r = location.hash.slice(1);

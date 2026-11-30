@@ -12,9 +12,13 @@
  *   salvar_times      {pin, data, times, revezamento}  times do domingo ([[id, ...], ...]) e quem fica no revezamento
  *   sincronizar       {pin, data, partidas, excluir}  jogos, escalações, revezamentos e lances do placar, em lote (idempotente)
  *   encerrar_domingo  {pin, data}                 recalcula as notas (Nota.gs) e marca o domingo como encerrado
+ *   caixa             {pin, mes, data}            linhas de mensalista e avulso da planilha do caixa (aba Dados)
+ *   registrar_pagamento {pin, id, categoria, referencia, valor, forma, jogador_id | nome}  grava uma linha no caixa
+ *   desfazer_pagamento  {pin, id}                 apaga do caixa uma linha gravada pelo app
  *
  * Toda resposta é {ok:true, ...} ou {ok:false, erro:'mensagem'}.
  * O PIN do organizador fica em Propriedades do script (ADMIN_PIN), nunca no site.
+ * A planilha do caixa é outra planilha: o id dela fica em Propriedades do script (FINANCEIRO_ID).
  */
 
 const TIPOS_LANCE = ['ataque', 'bloqueio', 'ace', 'erro', 'erro_adversario'];
@@ -38,7 +42,8 @@ function doPost(e) {
     const acoes = {
       admin_dados: adminDados_, salvar_jogador: salvarJogador_, reivindicar: reivindicar_, meu_perfil: meuPerfil_,
       salvar_presencas: salvarPresencas_, salvar_times: salvarTimes_, sincronizar: sincronizar_,
-      encerrar_domingo: encerrarDomingo_
+      encerrar_domingo: encerrarDomingo_, caixa: caixa_, registrar_pagamento: registrarPagamento_,
+      desfazer_pagamento: desfazerPagamento_
     };
     const fn = acoes[c.acao];
     if (!fn) throw new Error('Ação desconhecida.');
@@ -86,7 +91,9 @@ function adminDados_(c) {
 function meuPerfil_(c) {
   const j = ler_('Jogadores').filter(function (x) { return x.id === c.id; })[0];
   if (!j || !j.token_hash || hash_(c.token) !== j.token_hash) throw new Error('Cadastro não encontrado neste celular.');
-  return { jogador: paraDono_(j) };
+  let caixa = null;
+  try { caixa = caixaDoJogador_(j); } catch (e) { /* caixa não configurado ou fora do ar: o perfil abre sem ele */ }
+  return { jogador: paraDono_(j), caixa: caixa };
 }
 
 /* ---------- Cadastro ---------- */
@@ -327,6 +334,182 @@ function idsValidos_(ids) {
   });
 }
 
+/* ---------- Caixa (planilha financeira, aba Dados) ----------
+   Livro-caixa com uma linha por movimento: Data, Operação, Valor, Responsável, Categoria, Forma de Pagamento, Ano-Mês, Ano.
+   O app lê as linhas de Mensalista e Avulso para saber quem já pagou. Ao confirmar um recebimento, acrescenta
+   uma linha no fim (copiando formato e fórmulas da linha de cima) marcada com um id na coluna "ID app";
+   só essas linhas podem ser desfeitas pelo app. */
+
+const CAIXA_COLUNAS = { data: 'data', valor: 'valor', nome: 'responsavel', categoria: 'categoria', forma: 'forma de pagamento', id: 'id app' };
+const CATEGORIAS_CAIXA = ['Mensalista', 'Avulso'];
+const FORMAS_CAIXA = ['PIX', 'Dinheiro'];
+
+function abaCaixa_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('FINANCEIRO_ID');
+  if (!id) throw new Error('A planilha do caixa ainda não foi ligada: falta FINANCEIRO_ID nas Propriedades do script.');
+  const nomeAba = props.getProperty('FINANCEIRO_ABA') || 'Dados';
+  const ss = SpreadsheetApp.openById(id);
+  const sh = ss.getSheetByName(nomeAba);
+  if (!sh) throw new Error('A aba ' + nomeAba + ' não existe na planilha do caixa.');
+  const cab = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0].map(normalizar_);
+  const col = {};
+  Object.keys(CAIXA_COLUNAS).forEach(function (k) { col[k] = cab.indexOf(CAIXA_COLUNAS[k]); });
+  ['data', 'valor', 'nome', 'categoria'].forEach(function (k) {
+    if (col[k] < 0) throw new Error('A coluna "' + CAIXA_COLUNAS[k] + '" não foi encontrada na aba ' + nomeAba + ' do caixa.');
+  });
+  let ncol = cab.length;
+  while (ncol > 0 && !cab[ncol - 1]) ncol--;
+  if (col.id < 0) {   // primeira vez: cria a coluna onde o app marca as linhas que gravou
+    col.id = ncol++;
+    sh.getRange(1, col.id + 1).setValue('ID app').setFontWeight('bold');
+  }
+  return { sh: sh, col: col, ncol: ncol, tz: ss.getSpreadsheetTimeZone() };
+}
+
+/* Linhas com data entre `de` e `ate` (aaaa-mm-dd, inclusive) */
+function linhasCaixa_(cx, de, ate) {
+  const n = cx.sh.getLastRow() - 1;
+  if (n < 1) return [];
+  const out = [];
+  cx.sh.getRange(2, 1, n, cx.ncol).getValues().forEach(function (r) {
+    const d = r[cx.col.data];
+    const iso = d instanceof Date ? Utilities.formatDate(d, cx.tz, 'yyyy-MM-dd') : isoDeTexto_(d);
+    if (!iso || iso < de || iso > ate) return;
+    out.push({
+      id: String(r[cx.col.id] || ''), data: iso, valor: Number(r[cx.col.valor]) || 0, nome: String(r[cx.col.nome] || '').trim(),
+      categoria: String(r[cx.col.categoria] || '').trim(), forma: cx.col.forma >= 0 ? String(r[cx.col.forma] || '').trim() : ''
+    });
+  });
+  return out;
+}
+
+const ehMensalOuAvulso_ = function (l) { const c = normalizar_(l.categoria); return c === 'mensalista' || c === 'avulso'; };
+
+/* Organizador: linhas do mês escolhido e da semana do domingo em foco */
+function caixa_(c) {
+  exigirAdmin_(c.pin);
+  if (!/^\d{4}-\d{2}$/.test(String(c.mes || ''))) throw new Error('Mês inválido.');
+  let de = c.mes + '-01', ate = c.mes + '-31';
+  if (ehIso_(c.data)) {
+    if (c.data < de) de = c.data;
+    const fim = somarDias_(c.data, 6);
+    if (fim > ate) ate = fim;
+  }
+  return { linhas: linhasCaixa_(abaCaixa_(), de, ate).filter(ehMensalOuAvulso_) };
+}
+
+/* Jogador: só as linhas com o nome dele (mês atual e últimos 60 dias) e os domingos em que esteve na lista */
+function caixaDoJogador_(j) {
+  const hoje = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const desde = somarDias_(hoje, -60);
+  const nomes = {};
+  [j.nome_financeiro, j.nome].concat(String(j.apelidos || '').split(/[,;]/)).forEach(function (n) {
+    n = normalizar_(n); if (n) nomes[n] = true;
+  });
+  const linhas = linhasCaixa_(abaCaixa_(), desde < hoje.slice(0, 8) + '01' ? desde : hoje.slice(0, 8) + '01', somarDias_(hoje, 7))
+    .filter(function (l) { return ehMensalOuAvulso_(l) && nomes[normalizar_(l.nome)]; });
+  const domingos = {};
+  ler_('Domingos').forEach(function (d) { if (d.data >= desde && d.data <= hoje) domingos[d.id] = d.data; });
+  const presencas = ler_('Presencas').filter(function (p) { return domingos[p.domingo_id] && String(p.jogador_id) === j.id; })
+    .map(function (p) { return domingos[p.domingo_id]; });
+  return { hoje: hoje, linhas: linhas, presencas: presencas };
+}
+
+function registrarPagamento_(c) {
+  exigirAdmin_(c.pin);
+  if (!idOk_(c.id)) throw new Error('Identificador inválido.');
+  const categoria = CATEGORIAS_CAIXA.indexOf(c.categoria) >= 0 ? c.categoria : '';
+  if (!categoria) throw new Error('Categoria inválida.');
+  const forma = FORMAS_CAIXA.indexOf(c.forma) >= 0 ? c.forma : 'PIX';
+  const valor = Math.round(Number(c.valor) * 100) / 100;
+  if (!(valor > 0 && valor <= 2000)) throw new Error('Valor inválido.');
+  let nome;
+  if (c.jogador_id) {
+    const j = ler_('Jogadores').filter(function (x) { return x.id === String(c.jogador_id); })[0];
+    if (!j) throw new Error('Jogador não encontrado.');
+    nome = String(j.nome_financeiro || '').trim() || j.nome;
+  } else {
+    nome = texto_(c.nome, 60);
+  }
+  if (nome.length < 2) throw new Error('Informe o nome.');
+
+  const cx = abaCaixa_();
+  const hoje = Utilities.formatDate(new Date(), cx.tz, 'yyyy-MM-dd');
+  let data;
+  if (categoria === 'Mensalista') {
+    if (!/^\d{4}-\d{2}$/.test(String(c.referencia || ''))) throw new Error('Mês inválido.');
+    data = dataDaMensalidade_(c.referencia, hoje);
+  } else {
+    if (!ehIso_(c.referencia)) throw new Error('Data inválida.');
+    data = c.referencia;
+  }
+
+  const perto = linhasCaixa_(cx, somarDias_(data, -40), somarDias_(data, 40));
+  const mesmo = perto.filter(function (l) { return l.id === String(c.id); })[0];
+  if (mesmo) return { linha: mesmo };   // reenvio do mesmo toque: não duplica
+  const alvo = normalizar_(nome);
+  const ja = perto.filter(function (l) {
+    if (normalizar_(l.nome) !== alvo || normalizar_(l.categoria) !== normalizar_(categoria)) return false;
+    return categoria === 'Mensalista' ? l.data.slice(0, 7) === c.referencia : l.data >= data && l.data <= somarDias_(data, 6);
+  })[0];
+  if (ja) throw new Error('Já existe pagamento de ' + nome + ' no caixa (' + ja.data.split('-').reverse().join('/') + ').');
+
+  const linha = { id: String(c.id), data: data, valor: valor, nome: nome, categoria: categoria, forma: forma };
+  anexarCaixa_(cx, linha);
+  return { linha: linha };
+}
+
+/* Acrescenta a linha no fim da aba, com formato e fórmulas (Operação, Ano-Mês, Ano) copiados da linha de cima */
+function anexarCaixa_(cx, l) {
+  const sh = cx.sh, r = sh.getLastRow() + 1, col = cx.col;
+  const valores = {};
+  valores[col.data] = Utilities.parseDate(l.data, cx.tz, 'yyyy-MM-dd');
+  valores[col.valor] = l.valor;
+  valores[col.nome] = l.nome;
+  valores[col.categoria] = l.categoria;
+  if (col.forma >= 0) valores[col.forma] = l.forma;
+  valores[col.id] = l.id;
+  if (r > 2) {
+    const acima = sh.getRange(r - 1, 1, 1, cx.ncol);
+    const formulas = acima.getFormulas()[0];
+    acima.copyTo(sh.getRange(r, 1, 1, cx.ncol));
+    formulas.forEach(function (f, i) { if (!f && !(i in valores)) sh.getRange(r, i + 1).clearContent(); });
+  }
+  Object.keys(valores).forEach(function (i) { sh.getRange(r, Number(i) + 1).setValue(valores[i]); });
+}
+
+function desfazerPagamento_(c) {
+  exigirAdmin_(c.pin);
+  if (!idOk_(c.id)) throw new Error('Identificador inválido.');
+  const cx = abaCaixa_();
+  const n = cx.sh.getLastRow() - 1;
+  const ids = n > 0 ? cx.sh.getRange(2, cx.col.id + 1, n, 1).getValues() : [];
+  for (let i = ids.length - 1; i >= 0; i--) {
+    if (String(ids[i][0]) === String(c.id)) { cx.sh.deleteRow(i + 2); return { desfeito: String(c.id) }; }
+  }
+  throw new Error('Esse pagamento não está mais na planilha do caixa.');
+}
+
+/* Mensalidade: hoje, se cair no mês; senão o 1º ou o último dia do mês (igual a js/core/financeiro.js) */
+function dataDaMensalidade_(mes, hoje) {
+  if (hoje.slice(0, 7) === mes) return hoje;
+  if (hoje < mes) return mes + '-01';
+  const p = mes.split('-').map(Number);
+  return new Date(Date.UTC(p[0], p[1], 0)).toISOString().slice(0, 10);
+}
+
+function somarDias_(iso, n) {
+  const p = String(iso).split('-').map(Number);
+  return new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)).toISOString().slice(0, 10);
+}
+
+function isoDeTexto_(v) {
+  const s = String(v == null ? '' : v).trim();
+  const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return m ? m[3] + '-' + m[2] + '-' + m[1] : (ehIso_(s) ? s : '');
+}
+
 /* ---------- Quem vê o quê ---------- */
 
 function paraPublico_(j) {
@@ -342,7 +525,8 @@ function paraDono_(j) {
 function paraAdmin_(j, ultimas) {
   const admin = Number(j.nota_admin) || 3;
   const final = ultimas && ultimas[j.id] != null ? ultimas[j.id] : '';
-  return Object.assign(paraDono_(j), { nota_admin: admin, nota_final: final, nota: final === '' ? admin : final, idade_aprox: j.idade_aprox, apelidos: j.apelidos });
+  return Object.assign(paraDono_(j), { nota_admin: admin, nota_final: final, nota: final === '' ? admin : final, idade_aprox: j.idade_aprox, apelidos: j.apelidos,
+    nome_financeiro: j.nome_financeiro || '' });
 }
 
 /* ---------- Validação ---------- */
@@ -386,6 +570,7 @@ function limparAdmin_(d) {
   }
   if (tem('ativo')) o.ativo = d.ativo === true || d.ativo === 'true';
   if (tem('apelidos')) o.apelidos = texto_(d.apelidos, 200);
+  if (tem('nome_financeiro')) o.nome_financeiro = texto_(d.nome_financeiro, 60);
   if (tem('idade_aprox')) {
     o.idade_aprox = d.idade_aprox === '' || d.idade_aprox == null ? '' : Math.round(Number(d.idade_aprox));
     if (o.idade_aprox !== '' && !(o.idade_aprox >= 5 && o.idade_aprox <= 99)) throw new Error('Idade aproximada: de 5 a 99.');
@@ -501,7 +686,8 @@ function config_() {
   const o = {};
   ler_('Config').forEach(function (c) {
     const v = String(c.valor).trim();
-    o[c.chave] = v !== '' && !isNaN(Number(v)) ? Number(v) : v;
+    const texto = /^pix_/.test(c.chave);   // chave Pix (telefone, CPF) não pode virar número
+    o[c.chave] = !texto && v !== '' && !isNaN(Number(v)) ? Number(v) : v;
   });
   return o;
 }

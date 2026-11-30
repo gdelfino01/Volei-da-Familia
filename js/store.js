@@ -12,6 +12,7 @@ export const S = {
   pin: ler('vf-pin', ''),
   meu: ler('vf-meu', null),          // { id, token } do cadastro ligado a este celular
   meuPerfil: null,
+  meuCaixa: null,                    // { hoje, linhas, presencas } do próprio jogador, vindo com o perfil
   erro: '',
   offline: false                     // true quando a tela mostra dados guardados, sem conexão
 };
@@ -67,7 +68,7 @@ export function ligarCelular(id, token, perfil){
 }
 
 export function desligarCelular(){
-  S.meu = null; S.meuPerfil = null;
+  S.meu = null; S.meuPerfil = null; S.meuCaixa = null;
   gravar('vf-meu', null);
 }
 

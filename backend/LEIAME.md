@@ -1,7 +1,7 @@
 # Backend do app (Google Apps Script)
 
 O app conversa com uma planilha própria, **"Vôlei da Família – App"**, por meio de um App da Web do Apps Script.
-É uma planilha nova: a planilha do caixa não é tocada.
+A planilha do caixa ("Vôlei da Família") continua separada. O app só lê a aba **Dados** dela e acrescenta ou apaga as linhas que ele mesmo grava (veja **Caixa** abaixo).
 
 ## Arquivos
 
@@ -71,6 +71,11 @@ Nenhum dos dois tem segredo: o PIN do organizador fica em **Propriedades do scri
 | `salvar_times` | `pin`, `data`, `times` (`[[id,…],…]`) | organizador |
 | `sincronizar` | `pin`, `data`, `partidas`, `excluir` | organizador: placar em lote (veja abaixo) |
 | `encerrar_domingo` | `pin`, `data` | organizador: recalcula as notas, grava na aba Notas e marca o domingo como encerrado |
+| `caixa` | `pin`, `mes` (aaaa-mm), `data` | organizador: linhas de Mensalista e Avulso do caixa no mês e na semana do domingo |
+| `registrar_pagamento` | `pin`, `id`, `categoria` (`Mensalista`/`Avulso`), `referencia` (aaaa-mm ou aaaa-mm-dd), `valor`, `forma` (`PIX`/`Dinheiro`), `jogador_id` ou `nome` | organizador: acrescenta uma linha no caixa |
+| `desfazer_pagamento` | `pin`, `id` | organizador: apaga do caixa uma linha gravada pelo app |
+
+`meu_perfil` também devolve `caixa`: `{hoje, linhas, presencas}` só com as linhas do próprio jogador, para o Perfil mostrar o que falta pagar.
 
 Resposta: `{"ok":true, …}` ou `{"ok":false, "erro":"mensagem"}`.
 
@@ -83,6 +88,32 @@ O celular manda cada jogo inteiro: `{id, seq, time_a, time_b, alvo, inicio, fim,
 - Cada lance é um ponto para `time`, o número do time que pontuou. Os tipos são `ataque`, `bloqueio`, `ace`, `erro` e `erro_adversario`.
   - Em `erro`, `jogador_id` é quem errou, que é do outro time.
   - Em `erro_adversario` não há jogador.
+
+## Caixa (planilha financeira)
+
+A aba **Caixa** do app (só organizador) mostra quem já pagou a mensalidade do mês e o avulso do domingo, gera a cobrança para o grupo e lança cada recebimento direto na planilha do caixa.
+No **Perfil**, cada jogador vê o que falta pagar (mensalidade do mês ou domingos como avulso) com a chave Pix e o Pix copia e cola já com o valor.
+
+**Como ligar (uma vez):**
+1. Abra a planilha do caixa e copie o id dela da URL: `docs.google.com/spreadsheets/d/`**`ESTE_TRECHO`**`/edit`.
+2. No Apps Script do app: **Configurações do projeto > Propriedades do script > Adicionar propriedade**:
+   - `FINANCEIRO_ID` = o id copiado.
+   - (Opcional) `FINANCEIRO_ABA`, se a aba do livro-caixa não se chamar `Dados`.
+3. Cole o `Code.gs` e o `Setup.gs` novos e rode `configurarPlanilha`. O Google pede autorização de novo, porque agora o script também abre a planilha do caixa. No registro deve aparecer `Caixa: planilha financeira ligada.`
+4. Na aba **Config** da planilha do app, preencha:
+   - `pix_chave`: a chave Pix (telefone com +55, e-mail, CPF só com números ou chave aleatória).
+   - `pix_nome` e `pix_cidade`: nome do recebedor e cidade, como no banco. Com os três, o app gera o Pix copia e cola com o valor.
+   - `valor_mensalidade` e `valor_avulso`: valores sugeridos (dá para mudar na hora de cobrar).
+5. Publique uma **nova versão** (Implantar > Gerenciar implantações > lápis > Nova versão).
+
+**Como o app lê e grava:**
+- Fonte da verdade: a aba Dados (Data, Operação, Valor, Responsável, Categoria, Forma de Pagamento, Ano-Mês, Ano). As colunas são achadas pelo nome do cabeçalho.
+- **Mensalidade paga:** existe linha com Categoria `Mensalista` e o nome da pessoa naquele mês.
+- **Avulso pago:** existe linha com Categoria `Avulso` e o nome da pessoa no domingo ou até 6 dias depois. Os avulsos de cada domingo vêm da presença salva na aba Lista (quem não é mensalista).
+- **Nome:** vale o campo "Nome na planilha do caixa" do cadastro (Perfil, modo organizador), o nome ou os apelidos. Os pagamentos novos são lançados com o "Nome na planilha do caixa" ou, se vazio, com o nome. Assim as tabelas dinâmicas continuam agrupando a pessoa na mesma linha (ex.: Roberto → `Robertinho`).
+- **Ao tocar em Recebi:** o app acrescenta uma linha no fim da aba, copiando formato e fórmulas (Operação, Ano-Mês, Ano) da linha de cima. A Data é a do domingo (avulso) ou hoje (mensalidade; se for de outro mês, o 1º ou o último dia daquele mês, para cair no Ano-Mês certo).
+- Na primeira gravação o app cria a coluna **ID app** no fim do cabeçalho. Só as linhas com id podem ser desfeitas pelo app; as lançadas à mão nunca são apagadas.
+- Pagamento repetido (mesmo nome, mesmo mês ou mesmo domingo) é recusado.
 
 ## Nota (aba Notas)
 
