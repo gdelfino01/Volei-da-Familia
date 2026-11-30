@@ -10,7 +10,7 @@
 // Abas e colunas. Colunas novas sempre no fim, para não deslocar as existentes.
 const ABAS = {
   Jogadores: ['id', 'nome', 'apelido_camisa', 'numero', 'sexo', 'nascimento', 'altura_cm', 'tipo', 'nota_admin', 'ativo',
-              'idade_aprox', 'apelidos', 'token_hash', 'criado_em', 'atualizado_em'],
+              'idade_aprox', 'apelidos', 'token_hash', 'criado_em', 'atualizado_em', 'nome_financeiro'],
   Domingos:  ['id', 'data', 'status'],
   Presencas: ['domingo_id', 'jogador_id'],
   Times:     ['domingo_id', 'time_num', 'jogador_id'],                 // time_num 0 = revezamento
@@ -25,7 +25,7 @@ const ABAS = {
 
 // Colunas guardadas como texto puro (evita a planilha converter datas, horas e números com zero à esquerda)
 const COLUNAS_TEXTO = {
-  Jogadores: ['id', 'nome', 'apelido_camisa', 'numero', 'sexo', 'nascimento', 'tipo', 'apelidos', 'token_hash'],
+  Jogadores: ['id', 'nome', 'apelido_camisa', 'numero', 'sexo', 'nascimento', 'tipo', 'apelidos', 'token_hash', 'nome_financeiro'],
   Domingos:  ['id', 'data', 'status'],
   Presencas: ['domingo_id', 'jogador_id'],
   Times:     ['domingo_id', 'jogador_id'],
@@ -68,6 +68,8 @@ const SEED = [
 // pontos_partida: pontos para vencer. Se empatar em gatilho_desempate (10 x 10), vence quem fizer pontos_desempate (3) primeiro.
 // jogadores_por_time: tamanho dos times; o sorteio monta o máximo de times completos e o resto fica no revezamento.
 // temporada_inicio (aaaa-mm-dd): início da temporada no ranking; vazio = 1º de janeiro.
+// valor_mensalidade e valor_avulso: valores sugeridos ao cobrar e ao confirmar recebimentos (dá para mudar na hora).
+// pix_chave, pix_nome e pix_cidade: Pix que aparece nas cobranças. Com os três, o app gera o Pix copia e cola com o valor.
 const CONFIG_PADRAO = [
   ['pontos_partida', 11],
   ['gatilho_desempate', 10],
@@ -94,7 +96,12 @@ const CONFIG_PADRAO = [
   ['times_peso_altura', 1],
   ['times_peso_idade', 0.5],
   ['times_peso_dupla_repetida', 1],
-  ['temporada_inicio', '']
+  ['temporada_inicio', ''],
+  ['valor_mensalidade', 60],
+  ['valor_avulso', 20],
+  ['pix_chave', ''],
+  ['pix_nome', ''],
+  ['pix_cidade', '']
 ];
 
 // Valores padrão que mudaram de regra: só são trocados se a planilha ainda tiver o padrão antigo.
@@ -156,6 +163,12 @@ function configurarPlanilha() {
 
   if (!PropertiesService.getScriptProperties().getProperty('ADMIN_PIN')) {
     log.push('ATENÇÃO: falta o PIN. Configurações do projeto > Propriedades do script > ADMIN_PIN.');
+  }
+  if (!PropertiesService.getScriptProperties().getProperty('FINANCEIRO_ID')) {
+    log.push('Caixa: para ligar a planilha financeira, crie a propriedade FINANCEIRO_ID com o id dela (veja o LEIAME).');
+  } else {
+    try { abaCaixa_(); log.push('Caixa: planilha financeira ligada.'); }
+    catch (e) { log.push('Caixa: ' + e.message); }
   }
   Logger.log(log.length ? log.join('\n') : 'Tudo já estava configurado.');
 }

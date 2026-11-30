@@ -56,5 +56,10 @@ export const CONFIG_PADRAO = [
   ['times_peso_altura', 1],
   ['times_peso_idade', 0.5],
   ['times_peso_dupla_repetida', 1],
-  ['temporada_inicio', '']
+  ['temporada_inicio', ''],
+  ['valor_mensalidade', 60],
+  ['valor_avulso', 20],
+  ['pix_chave', ''],
+  ['pix_nome', ''],
+  ['pix_cidade', '']
 ];

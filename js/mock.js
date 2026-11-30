@@ -2,7 +2,8 @@
    Imita a API do backend/Code.gs guardando tudo no localStorage deste navegador.
    Só é usado quando API_URL (config.js) está vazia. PIN de teste: 1234. */
 import { SEED, CONFIG_PADRAO } from './seed.js';
-import { normalizar, ehIso } from './core/util.js';
+import { normalizar, ehIso, isoData, deIso } from './core/util.js';
+import { nomesDoCaixa, nomeNoCaixa, dataDaMensalidade } from './core/financeiro.js';
 import { erroDeRede } from './api.js';
 
 const CHAVE = 'vf-app-demo';
@@ -15,15 +16,26 @@ function novoBanco(){
       tipo, nota_admin, ativo: true, idade_aprox, apelidos: '', token_hash: ''
     })),
     Domingos: [], Presencas: [], Times: [], Partidas: [], Lances: [], Notas: [], Escalacoes: [], Revezamentos: [],
-    Config: CONFIG_PADRAO.map(([chave, valor]) => ({ chave, valor }))
+    Config: CONFIG_PADRAO.map(([chave, valor]) => ({ chave, valor })),
+    Caixa: caixaInicial()
   };
 }
+
+/* Planilha do caixa de demonstração: metade dos mensalistas já pagou o mês atual */
+function caixaInicial(){
+  const hoje = isoData(new Date()), dia = hoje.slice(0, 8) + '01';
+  return SEED.filter(s => s[3] === 'mensalista').filter((_, i) => i % 2 === 0)
+    .map(([nome]) => ({ id: '', data: dia, valor: 60, nome, categoria: 'Mensalista', forma: 'PIX' }));
+}
+const somarDias = (iso, n) => { const d = deIso(iso); d.setDate(d.getDate() + n); return isoData(d); };
+const ehMensalOuAvulso = l => ['mensalista', 'avulso'].includes(normalizar(l.categoria));
 
 let banco = null;
 function db(){
   if (!banco){
     try { banco = JSON.parse(localStorage.getItem(CHAVE)); } catch { banco = null; }
     if (!banco) banco = novoBanco();
+    banco.Caixa ||= caixaInicial();
     banco.Partidas ||= []; banco.Lances ||= []; banco.Notas ||= []; banco.Escalacoes ||= []; banco.Revezamentos ||= [];   // bancos de demonstração antigos
     for (const [chave, valor] of CONFIG_PADRAO) if (!banco.Config.some(c => c.chave === chave)) banco.Config.push({ chave, valor });
     const pontos = banco.Config.find(c => c.chave === 'pontos_partida');
@@ -39,7 +51,7 @@ const publico = j => ({ id: j.id, nome: j.nome, apelido_camisa: j.apelido_camisa
 const dono = j => ({ ...publico(j), nascimento: j.nascimento, altura_cm: j.altura_cm });
 function admin(j, ultimas = {}){
   const nota_admin = Number(j.nota_admin) || 3, nota_final = ultimas[j.id] ?? '';
-  return { ...dono(j), nota_admin, nota_final, nota: nota_final === '' ? nota_admin : nota_final, idade_aprox: j.idade_aprox, apelidos: j.apelidos };
+  return { ...dono(j), nota_admin, nota_final, nota: nota_final === '' ? nota_admin : nota_final, idade_aprox: j.idade_aprox, apelidos: j.apelidos, nome_financeiro: j.nome_financeiro || '' };
 }
 
 /* O cálculo da nota e do ranking é o mesmo arquivo do Apps Script (backend/Nota.gs) */
@@ -89,6 +101,7 @@ function validarPerfil(d, ehAdmin){
     if (tem('nota_admin')){ const n = Number(d.nota_admin); if (!(n >= 1 && n <= 5)) throw new Error('Nota: de 1 a 5.'); o.nota_admin = n; }
     if (tem('ativo')) o.ativo = d.ativo === true;
     if (tem('apelidos')) o.apelidos = String(d.apelidos || '').slice(0, 200);
+    if (tem('nome_financeiro')) o.nome_financeiro = String(d.nome_financeiro || '').trim().slice(0, 60);
     if (tem('idade_aprox')) o.idade_aprox = d.idade_aprox === '' ? '' : Math.round(Number(d.idade_aprox));
   }
   return o;
@@ -111,7 +124,47 @@ const ACOES = {
   meu_perfil({ id, token }){
     const j = db().Jogadores.find(x => x.id === id);
     if (!j || !j.token_hash || j.token_hash !== token) throw new Error('Cadastro não encontrado neste celular.');
-    return { jogador: dono(j) };
+    const hoje = isoData(new Date()), desde = somarDias(hoje, -60);
+    const nomes = nomesDoCaixa(j);
+    const linhas = db().Caixa.filter(l => ehMensalOuAvulso(l) && nomes.has(normalizar(l.nome)) && l.data >= (desde < hoje.slice(0, 8) + '01' ? desde : hoje.slice(0, 8) + '01'));
+    const presencas = db().Domingos.filter(d => d.data >= desde && d.data <= hoje && presencasDe(d.id).includes(j.id)).map(d => d.data);
+    return { jogador: dono(j), caixa: { hoje, linhas, presencas } };
+  },
+  caixa({ pin, mes, data }){
+    exigirAdmin(pin);
+    if (!/^\d{4}-\d{2}$/.test(String(mes || ''))) throw new Error('Mês inválido.');
+    let de = mes + '-01', ate = mes + '-31';
+    if (ehIso(data)){ if (data < de) de = data; if (somarDias(data, 6) > ate) ate = somarDias(data, 6); }
+    return { linhas: db().Caixa.filter(l => ehMensalOuAvulso(l) && l.data >= de && l.data <= ate) };
+  },
+  registrar_pagamento({ pin, id, categoria, referencia, valor, forma, jogador_id, nome }){
+    exigirAdmin(pin);
+    if (!['Mensalista', 'Avulso'].includes(categoria)) throw new Error('Categoria inválida.');
+    valor = Math.round(Number(valor) * 100) / 100;
+    if (!(valor > 0 && valor <= 2000)) throw new Error('Valor inválido.');
+    if (jogador_id){
+      const j = db().Jogadores.find(x => x.id === jogador_id);
+      if (!j) throw new Error('Jogador não encontrado.');
+      nome = nomeNoCaixa(j);
+    } else nome = String(nome || '').trim().slice(0, 60);
+    if (nome.length < 2) throw new Error('Informe o nome.');
+    const data = categoria === 'Mensalista' ? dataDaMensalidade(referencia, isoData(new Date())) : referencia;
+    if (!ehIso(data)) throw new Error('Data inválida.');
+    const mesmo = db().Caixa.find(l => l.id === id);
+    if (mesmo) return { linha: mesmo };
+    const ja = db().Caixa.find(l => normalizar(l.nome) === normalizar(nome) && l.categoria === categoria &&
+      (categoria === 'Mensalista' ? l.data.slice(0, 7) === referencia : l.data >= data && l.data <= somarDias(data, 6)));
+    if (ja) throw new Error(`Já existe pagamento de ${nome} no caixa (${ja.data.split('-').reverse().join('/')}).`);
+    const linha = { id, data, valor, nome, categoria, forma: forma === 'Dinheiro' ? 'Dinheiro' : 'PIX' };
+    db().Caixa.push(linha); salvar();
+    return { linha };
+  },
+  desfazer_pagamento({ pin, id }){
+    exigirAdmin(pin);
+    const i = db().Caixa.findIndex(l => l.id && l.id === id);
+    if (i < 0) throw new Error('Esse pagamento não está mais na planilha do caixa.');
+    db().Caixa.splice(i, 1); salvar();
+    return { desfeito: id };
   },
   salvar_jogador({ pin, token, jogador = {} }){
     const ehAdmin = !!pin;

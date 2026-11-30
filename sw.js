@@ -4,7 +4,7 @@
    Chamadas ao Apps Script nunca passam por aqui: os dados do placar ficam no localStorage.
    Ao mudar a lista de arquivos, aumente a versão. O teste tests/sw.test.js confere a lista. */
 
-const VERSAO = 'vf-app-v6';
+const VERSAO = 'vf-app-v7';
 const ARQUIVOS = [
   "./",
   "index.html",
@@ -21,10 +21,12 @@ const ARQUIVOS = [
   "js/seed.js",
   "js/store.js",
   "js/ui.js",
+  "js/core/financeiro.js",
   "js/core/lista.js",
   "js/core/placar.js",
   "js/core/times.js",
   "js/core/util.js",
+  "js/views/caixa.js",
   "js/views/lista.js",
   "js/views/perfil.js",
   "js/views/placar.js",

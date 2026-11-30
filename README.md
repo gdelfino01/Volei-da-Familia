@@ -22,9 +22,10 @@ js/
   core/           Lógica pura, testada no Node
     util.js       Normalização de nomes, datas, idade
     lista.js      Mensagem de quinta e reconhecimento da lista colada
+    financeiro.js Quem pagou (pela planilha do caixa), mensagens de cobrança e Pix copia e cola
     times.js      Equilibrar (serpente + trocas locais, 3 opções) e Sortear
     placar.js     Lances, desempate, fila (quem ganha fica, 3 vitórias), escalação por partida, revezamento e envio
-  views/          Uma tela por arquivo: perfil, lista, times, placar, ranking
+  views/          Uma tela por arquivo: perfil, lista, times, placar, ranking, caixa
 app/              Só redireciona o endereço antigo (/app/) para a raiz
 backend/          Apps Script (sem segredos). Passo a passo de deploy no backend/LEIAME.md
   Nota.gs         Cálculo da nota e do ranking (funções puras: rodam no Apps Script, no Node e no modo demonstração)
@@ -37,7 +38,7 @@ tests/            Testes (node --test), sem dependências
 - **Modo demonstração:** com `API_URL` vazia, o app funciona sozinho no navegador. O PIN de teste é `1234`.
 - **Quem faz o quê:**
   - Jogadores usam o **Perfil** (cadastro ligado ao celular) e veem os times, os resultados e o ranking.
-  - A aba **Lista** só aparece no modo organizador.
+  - As abas **Lista** e **Caixa** só aparecem no modo organizador.
   - O organizador entra com o PIN e passa a ver a Lista, as notas, a montagem dos times, o placar e a edição de todos os cadastros.
 - **A nota nunca aparece para os jogadores.** A leitura pública da API não devolve nota, nascimento nem altura.
 - **Regras do jogo** (aba Config):
@@ -54,6 +55,12 @@ tests/            Testes (node --test), sem dependências
   - Tocar no time que pontuou, depois (opcional) em quem fez, depois em como foi. O toque em "como" já registra o lance.
   - "Erro de jogador" dá o ponto ao outro time. Também há "Desfazer último" e a lista dos últimos lances.
   - Ao terminar, aparece o vencedor e o botão "Salvar e próximo jogo", que leva à tela do próximo jogo, com a escalação e a sugestão de revezamento.
+- **Caixa (organizador):**
+  - Mostra quem já pagou a mensalidade do mês e o avulso do domingo, lendo a aba Dados da planilha do caixa.
+  - "Cobrar no grupo" monta a mensagem com valor, chave Pix e quem falta. "Lembrar" abre uma mensagem individual no WhatsApp, com o Pix copia e cola.
+  - "Recebi" lança a linha na planilha do caixa na hora (Pix ou dinheiro); "Desfazer" apaga só linhas lançadas pelo app. Convidados sem cadastro também podem ser lançados.
+  - No Perfil, cada jogador vê o que falta pagar, com a chave e o Pix copia e cola.
+  - Como ligar a planilha do caixa: seção **Caixa** do [backend/LEIAME.md](backend/LEIAME.md).
 - **Ranking e nota:**
   - O Ranking mostra Mês e Temporada, com pontos (ataque, bloqueio e ace), aces e vitórias, e destaques para mais pontos, mais aces e mais vitórias. A coluna Nota só aparece para o organizador.
   - Depois do último jogo, o organizador toca em **Encerrar domingo e recalcular notas** (no Placar).

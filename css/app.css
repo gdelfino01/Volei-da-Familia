@@ -141,7 +141,7 @@ input::placeholder,textarea::placeholder{color:#6B7280}
 .barra{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;justify-content:space-around;align-items:center;
   height:calc(var(--barra) + env(safe-area-inset-bottom,0px));padding:4px 8px calc(12px + env(safe-area-inset-bottom,0px));
   background:#fff;border-top:1px solid var(--linha)}
-.barra a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:60px;min-height:52px;
+.barra a{flex:1;max-width:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:0;min-height:52px;
   text-decoration:none;color:var(--texto-2);font-size:12px;font-weight:600}
 .barra a[hidden]{display:none}
 .barra a[aria-current="page"]{color:var(--pri);font-weight:700}
@@ -238,3 +238,17 @@ dialog h2{font:700 20px "Space Grotesk",Inter,sans-serif}
 .troca{display:flex;flex-direction:column;gap:8px}
 .revez .tags{gap:8px}
 .desempate{padding:10px 12px;border-radius:10px;background:var(--laranja-claro);color:var(--laranja-tinta);font-weight:700;text-align:center}
+
+/* ===== Caixa ===== */
+.lista-pg{display:flex;flex-direction:column;border-top:1px solid var(--linha-2)}
+.linha-pg{display:flex;align-items:center;gap:8px;min-height:56px;padding:6px 0;border-bottom:1px solid var(--linha-2)}
+.linha-pg .nome{flex:1;min-width:0;display:flex;flex-direction:column;font-weight:600}
+.linha-pg small{font-size:12px;font-weight:400;color:var(--texto-2)}
+.linha-pg.pend small{color:var(--laranja-tinta)}
+.linha-pg .btn.peq{padding:0 12px}
+.convidado{display:flex;align-items:flex-end;gap:8px;padding-top:12px;border-top:1px solid var(--linha-2)}
+.pendencias{margin:0;padding:0;list-style:none;display:flex;flex-direction:column}
+.pendencias li{display:flex;justify-content:space-between;gap:12px;min-height:40px;align-items:center;border-top:1px solid var(--linha-2);font-size:14px}
+.pendencias li strong{font-variant-numeric:tabular-nums}
+.pendencias li.total{font-weight:700}
+.pix{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px;background:var(--linha-2);font-size:13px;word-break:break-all}
