@@ -84,11 +84,25 @@ function cartaoAvulsos(){
       : `${resumo(sit)}
     <div class="lista-pg">${sit.map(s => linhaPessoa(s, 'Avulso', tituloAvulso(), valorAvulso())).join('') || '<p class="mut">Só mensalistas na lista deste domingo.</p>'}</div>
     ${sit.length ? botoesCobranca(msg, 'avulso') : ''}`}
+    ${convidados(sit)}
     <form class="convidado" data-form="convidado">
       <label class="campo cresce">Convidado sem cadastro<input name="nome" maxlength="60" placeholder="Ex.: Lucas (convidado do Ygor)"></label>
       <button type="submit" class="btn sec peq">Recebi</button>
     </form>
   </section>`;
+}
+
+/* Convidados lançados pelo app neste domingo (sem cadastro na lista): aparecem para poder desfazer */
+function convidados(sit){
+  const usadas = new Set(sit.map(s => s.pago).filter(Boolean));
+  const lista = linhas.filter(l => l.id && !usadas.has(l) && l.data === S.data && /^avulso$/i.test(String(l.categoria).trim()));
+  if (!lista.length) return '';
+  return `<h3 class="sub-tit">Convidados</h3>
+    <div class="lista-pg">${lista.map(l => `<div class="linha-pg">
+      <span class="nome">${esc(l.nome)}<small>${esc(ddmm(l.data))} · ${esc(l.forma || '—')} · ${esc(reais(l.valor))}</small></span>
+      <button type="button" class="btn texto peq" data-a="desfazer" data-lid="${esc(l.id)}" aria-label="Desfazer pagamento de ${esc(l.nome)}">Desfazer</button>
+      <span class="tag verde">Pago</span>
+    </div>`).join('')}</div>`;
 }
 
 function cartaoNomes(){
